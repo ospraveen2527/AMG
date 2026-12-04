@@ -1,3 +1,4 @@
+
 """Native Streamlit Community Cloud UI wrapping AMG-DM Communication Layer & Services."""
 
 from typing import Any, Dict, List, Optional, Sequence
@@ -52,6 +53,55 @@ def _render_html_table(
 ) -> None:
     """Render styled HTML table safely without triggering native PyArrow/Pandas DLL loads."""
     st.html(f"{_TABLE_CSS}<div class='st-amg-tbl'>{render_table(rows, columns=columns, max_rows=max_rows)}</div>")
+
+
+def _render_quality_classification_metrics(meta: Dict[str, Any]) -> None:
+    """Display Phase 10 quality classification evaluation metrics."""
+
+    report = meta.get("evaluation_report") or {}
+    targets = report.get("targets") or {}
+    quality = targets.get("quality_label") or {}
+    comparison = quality.get("comparison") or {}
+    rows = comparison.get("comparison_rows") or []
+
+    st.subheader("Quality Classification Evaluation")
+    st.caption("Positive class: Defect (1) | Metrics calculated on the test set")
+
+    if not rows:
+        st.warning("Classification evaluation report is unavailable.")
+        return
+
+    display_rows = []
+
+    for row in rows:
+        cm = row.get("test_confusion_matrix") or {}
+
+        display_rows.append({
+            "Model": row.get("name", "Unknown"),
+            "Accuracy": row.get("test_accuracy"),
+            "Precision": row.get("test_precision"),
+            "Recall": row.get("test_recall"),
+            "F1-score": row.get("test_f1"),
+            "ROC-AUC": row.get("test_roc_auc"),
+            "PR-AUC": row.get("test_pr_auc"),
+            "TN": cm.get("tn"),
+            "FP": cm.get("fp"),
+            "FN": cm.get("fn"),
+            "TP": cm.get("tp"),
+        })
+
+    _render_html_table(display_rows)
+
+    st.caption(
+        "Confusion Matrix: TN = True Negative, FP = False Positive, "
+        "FN = False Negative, TP = True Positive."
+    )
+
+    st.warning(
+        "Reliability limitation: Both classification models missed all "
+        "three defects in the test set. Their 90% accuracy does not indicate "
+        "reliable defect detection. The quality prediction remains unavailable."
+    )
 
 
 def render_streamlit_dashboard() -> None:
@@ -138,6 +188,9 @@ def render_streamlit_dashboard() -> None:
         meta = get_ml_metadata_and_defaults(DEFAULT_CONFIG)
         q_stat = meta.get("quality_selection_status") or {}
         st.warning(f"Quality Classifier Notice: {q_stat.get('message', '')} {q_stat.get('selection_rationale', '')}")
+
+        # Display quality classification evaluation metrics from Phase 10 report.
+        _render_quality_classification_metrics(meta)
 
         presets = meta["presets"]
         preset_idx = st.selectbox("Load Validated V1 Preset", range(len(presets)), format_func=lambda i: presets[i]["preset_label"])
