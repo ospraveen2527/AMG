@@ -36,7 +36,7 @@
     "duration": {
       "type": "number",
       "minimum": 0,
-      "description": "Event unavailability/delay duration in minutes (>= 0)."
+      "description": "Event duration in minutes; zero is reserved for REPAIR completion milestones."
     },
     "severity": {
       "type": "string",

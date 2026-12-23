@@ -26,6 +26,58 @@ def _load_v1_raw():
     return load_datasets(Path("data/synthetic/v1"), Path("data/schemas"))
 
 
+def test_machine_event_duration_rules_preserve_repair_milestones() -> None:
+    raw, schemas, _ = _load_v1_raw()
+    typed, _ = validate_types(raw, schemas)
+
+    # The original dataset must retain its valid REPAIR milestone.
+    repair = next(
+        evt for evt in typed["machine_events"]
+        if evt["event_type"] == "REPAIR"
+    )
+    assert repair["duration"] == 0
+
+    # MATERIAL_DELAY legitimately has no specific machine.
+    material_delay = next(
+        evt for evt in typed["machine_events"]
+        if evt["event_type"] == "MATERIAL_DELAY"
+    )
+    assert material_delay["machine_id"] is None
+
+    valid_report = validate_manufacturing_logic(
+        typed,
+        min_ops_per_order=4,
+        max_ops_per_order=8,
+    )
+    valid_event_rules = {
+        issue["rule"] for issue in valid_report["issues"]
+    }
+
+    assert "event_duration_positive" not in valid_event_rules
+    assert "event_machine_required" not in valid_event_rules
+
+    # A zero-duration BREAKDOWN must be rejected.
+    corrupted = copy.deepcopy(typed)
+    breakdown = next(
+        evt for evt in corrupted["machine_events"]
+        if evt["event_type"] == "BREAKDOWN"
+    )
+    breakdown["duration"] = 0.0
+
+    invalid_report = validate_manufacturing_logic(
+        corrupted,
+        min_ops_per_order=4,
+        max_ops_per_order=8,
+    )
+
+    assert any(
+        issue["rule"] == "event_duration_positive"
+        and issue["entity"] == breakdown["event_id"]
+        for issue in invalid_report["issues"]
+    )
+
+
+
 def test_missing_value_classification_required_vs_legitimate_vs_recoverable() -> None:
     raw, schemas, _ = _load_v1_raw()
     raw = copy.deepcopy(raw)

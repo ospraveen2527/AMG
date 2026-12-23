@@ -221,24 +221,43 @@ def validate_manufacturing_logic(
 
     # 5. Machine event validity
     for idx, evt in enumerate(events):
-        if evt.get("event_type") != "MATERIAL_DELAY" and evt.get("machine_id") is None:
+        event_type = evt.get("event_type")
+        event_id = evt.get("event_id")
+
+        if event_type != "MATERIAL_DELAY" and evt.get("machine_id") is None:
             issues.append(
                 {
                     "rule": "event_machine_required",
-                    "entity": evt.get("event_id"),
+                    "entity": event_id,
                     "message": f"Non-MATERIAL_DELAY event at row {idx} missing machine_id.",
                 }
             )
+
         st = evt.get("start_time")
         dur = evt.get("duration")
-        if isinstance(st, (int, float)) and isinstance(dur, (int, float)) and (st < 0 or dur < 0):
-            issues.append(
-                {
-                    "rule": "event_timestamps_valid",
-                    "entity": evt.get("event_id"),
-                    "message": "Event start_time and duration must be nonnegative.",
-                }
-            )
+
+        if isinstance(st, (int, float)) and isinstance(dur, (int, float)):
+            if st < 0 or dur < 0:
+                issues.append(
+                    {
+                        "rule": "event_timestamps_valid",
+                        "entity": event_id,
+                        "message": "Event start_time and duration must be nonnegative.",
+                    }
+                )
+
+            # Zero duration is reserved for REPAIR completion milestones.
+            if dur == 0 and event_type != "REPAIR":
+                issues.append(
+                    {
+                        "rule": "event_duration_positive",
+                        "entity": event_id,
+                        "message": (
+                            f"{event_type} events must have a positive duration; "
+                            "zero duration is reserved for REPAIR completion milestones."
+                        ),
+                    }
+                )
 
     return {
         "is_valid": len(issues) == 0,

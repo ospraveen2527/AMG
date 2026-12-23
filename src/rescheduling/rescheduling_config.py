@@ -1,11 +1,11 @@
-"""Configuration dataclass and canonical status constants for Phase 14 Rescheduling."""
+﻿"""Configuration dataclass and canonical status constants for Phase 14 Rescheduling."""
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 SUPPORTED_POLICIES: Tuple[str, ...] = ("PREEMPTIVE_RESUME", "NON_PREEMPTIVE", "RESTART")
-SUPPORTED_REPAIR_STRATEGIES: Tuple[str, ...] = ("greedy_repair", "selective_ga", "hybrid_selective_ga")
+SUPPORTED_REPAIR_STRATEGIES: Tuple[str, ...] = ("greedy_repair", "selective_ga", "hybrid_selective_ga", "multiobjective_selective_nsga2")
 SUPPORTED_TIME_SOURCES: Tuple[str, ...] = ("ml_selected", "phase7_estimator", "fallback")
 
 OP_STATUS_COMPLETED = "COMPLETED"
@@ -83,3 +83,4 @@ class ReschedulingConfig:
         ):
             raw[key] = str(raw[key]) if raw[key] is not None else None
         return raw
+

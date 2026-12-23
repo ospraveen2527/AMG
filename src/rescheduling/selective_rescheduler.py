@@ -1,4 +1,7 @@
-"""Graph-Guided Selective Rescheduler (Genome impact -> conflict expansion -> subset optimization)."""
+
+"""Graph-Guided Selective Rescheduler
+(Genome impact -> conflict expansion -> subset optimization).
+"""
 
 from dataclasses import dataclass
 import time
@@ -18,6 +21,10 @@ from src.rescheduling.graph_impact_analyzer import (
 from src.rescheduling.repair_optimizer import (
     RepairOptimizationOutcome,
     optimize_operation_subset,
+)
+from src.rescheduling.multiobjective_repair_optimizer import (
+    MultiObjectiveRepairOutcome,
+    optimize_operation_subset_multiobjective,
 )
 from src.rescheduling.repair_set_builder import (
     RepairSetResult,
@@ -42,7 +49,7 @@ class SelectiveReschedulingResult:
     impact_report: GraphImpactReport
     classification: OperationClassificationResult
     repair_set_result: RepairSetResult
-    optimization_outcome: RepairOptimizationOutcome
+    optimization_outcome: RepairOptimizationOutcome | MultiObjectiveRepairOutcome
     runtime_seconds: float
 
 
@@ -55,7 +62,9 @@ def run_selective_rescheduling(
     schedule_id: str = "SCH_RESCHED_SELECTIVE",
 ) -> SelectiveReschedulingResult:
     """Execute Graph-Guided Selective Schedule Repair with controlled scope expansion."""
+
     t0 = time.perf_counter()
+
     t_resched = (
         float(config.rescheduling_time)
         if config.rescheduling_time is not None
@@ -71,13 +80,13 @@ def run_selective_rescheduling(
         interruption_policy=config.interruption_policy,
     )
 
-    # 2. Classify operations at decision time t_resched
+    # 2. Classify operations at decision time
     classification = classify_operations_at_reschedule_time(
         baseline_ops=baseline_ops,
         impact_report=impact_report,
     )
 
-    # 3. Build selective repair set with conflict-driven controlled scope expansion
+    # 3. Build selective repair set with conflict-driven scope expansion
     repair_set_result = build_selective_repair_set(
         graph=graph,
         baseline_ops=baseline_ops,
@@ -92,24 +101,48 @@ def run_selective_rescheduling(
     fixed_ops = manager.get_fixed_ops_for_selective()
     baseline_by_op = {op.operation_id: op for op in baseline_ops}
 
-    # 4. Optimize ONLY over the selective repair set while holding frozen + immutable ops fixed
-    opt_outcome = optimize_operation_subset(
-        schedule_id=schedule_id,
-        scenario_id=config.scenario_id,
-        algorithm_name="GRAPH_GUIDED_SELECTIVE_RESCHEDULE",
-        subset_ops=repair_set_result.ordered_repair_ops,
-        fixed_ops=fixed_ops,
-        frozen_ops_for_validation=manager.frozen_ops,
-        immutable_ops=manager.immutable_ops,
-        classification=classification,
-        baseline_by_op=baseline_by_op,
-        machine_outages=impact_report.machine_outages,
-        ctx=ctx,
-        config=config,
-        change_penalty_weight=config.change_penalty_weight,
-    )
+    # 4. Optimize the selective repair set
+    if config.repair_strategy == "multiobjective_selective_nsga2":
+        opt_outcome = optimize_operation_subset_multiobjective(
+            schedule_id=schedule_id,
+            scenario_id=config.scenario_id,
+            algorithm_name="GRAPH_GUIDED_MULTI_OBJECTIVE_NSGA2",
+            subset_ops=repair_set_result.ordered_repair_ops,
+            fixed_ops=fixed_ops,
+            frozen_ops_for_validation=manager.frozen_ops,
+            immutable_ops=manager.immutable_ops,
+            classification=classification,
+            baseline_by_op=baseline_by_op,
+            machine_outages=impact_report.machine_outages,
+            ctx=ctx,
+            config=config,
+        )
 
+        if opt_outcome.selected_solution is None:
+            raise RuntimeError(
+                "Multi-objective selective optimizer found no feasible repair solution."
+            )
+
+    else:
+        opt_outcome = optimize_operation_subset(
+            schedule_id=schedule_id,
+            scenario_id=config.scenario_id,
+            algorithm_name="GRAPH_GUIDED_SELECTIVE_RESCHEDULE",
+            subset_ops=repair_set_result.ordered_repair_ops,
+            fixed_ops=fixed_ops,
+            frozen_ops_for_validation=manager.frozen_ops,
+            immutable_ops=manager.immutable_ops,
+            classification=classification,
+            baseline_by_op=baseline_by_op,
+            machine_outages=impact_report.machine_outages,
+            ctx=ctx,
+            config=config,
+            change_penalty_weight=config.change_penalty_weight,
+        )
+
+    # 5. Build the final schedule
     runtime_s = round(time.perf_counter() - t0, 4)
+
     built = BuiltSchedule(
         schedule_id=opt_outcome.best_schedule.schedule_id,
         scenario_id=opt_outcome.best_schedule.scenario_id,
@@ -121,6 +154,7 @@ def run_selective_rescheduling(
         fallback_count=opt_outcome.best_schedule.fallback_count,
     )
 
+    # 6. Independently validate the final schedule
     validation, metrics = validate_rescheduled_solution(
         built=built,
         ctx=ctx,
@@ -130,9 +164,14 @@ def run_selective_rescheduling(
         rescheduling_time=classification.rescheduling_time,
         interruption_policy=classification.interruption_policy,
     )
-    if not validation.is_feasible:
-        raise RuntimeError(f"Selective rescheduler produced infeasible schedule: {validation.errors}")
 
+    if not validation.is_feasible:
+        raise RuntimeError(
+            f"Selective rescheduler produced infeasible schedule: "
+            f"{validation.errors}"
+        )
+
+    # 7. Return complete result
     return SelectiveReschedulingResult(
         schedule=built,
         metrics=metrics,
